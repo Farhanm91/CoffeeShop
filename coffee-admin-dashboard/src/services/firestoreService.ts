@@ -7,10 +7,18 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import type { DocumentData, QuerySnapshot, Unsubscribe } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { db, storage } from '../config/firebase';
+
+interface SubscribeOptions {
+  fallbackOnEmpty?: boolean;
+  seedFallbackRows?: boolean;
+}
+
+const seededCollections = new Set<string>();
 
 function serializeFirestoreValue(value: unknown): unknown {
   if (value && typeof value === 'object' && 'toDate' in value) {
@@ -45,10 +53,33 @@ function withoutId<T extends { id?: string }>(record: T) {
   return payload;
 }
 
+async function seedFallbackCollection<T extends { id: string }>(
+  collectionName: string,
+  fallbackRows: T[],
+) {
+  const firestore = db;
+  if (!firestore || seededCollections.has(collectionName) || fallbackRows.length === 0) {
+    return;
+  }
+
+  seededCollections.add(collectionName);
+  const batch = writeBatch(firestore);
+  fallbackRows.forEach((row) => {
+    const payload = withoutId(row) as Record<string, unknown>;
+    batch.set(doc(firestore, collectionName, row.id), {
+      ...payload,
+      createdAt: payload.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await batch.commit();
+}
+
 export function subscribeToCollection<T extends { id: string }>(
   collectionName: string,
   onRows: (rows: T[]) => void,
   fallbackRows: T[],
+  options: SubscribeOptions = {},
 ): Unsubscribe {
   if (!db) {
     onRows(fallbackRows);
@@ -58,7 +89,23 @@ export function subscribeToCollection<T extends { id: string }>(
   return onSnapshot(
     collection(db, collectionName),
     (snapshot) => {
-      onRows(snapshotToRows<T>(snapshot));
+      const rows = snapshotToRows<T>(snapshot);
+      if (rows.length > 0) {
+        onRows(rows);
+        return;
+      }
+
+      if (options.fallbackOnEmpty || options.seedFallbackRows) {
+        onRows(fallbackRows);
+      } else {
+        onRows(rows);
+      }
+
+      if (options.seedFallbackRows) {
+        seedFallbackCollection(collectionName, fallbackRows).catch((error: Error) => {
+          console.warn(`Could not seed ${collectionName} with fallback data:`, error.message);
+        });
+      }
     },
     (error) => {
       console.warn(`Falling back to mock data for ${collectionName}:`, error.message);

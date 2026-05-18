@@ -117,8 +117,14 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsubscribers = [
       subscribeToCollection<Order>('orders', setOrders, mockOrders),
-      subscribeToCollection<MenuItem>('menu_items', setMenuItems, mockMenuItems),
-      subscribeToCollection<Category>('categories', setCategories, mockCategories),
+      subscribeToCollection<MenuItem>('menu_items', setMenuItems, mockMenuItems, {
+        fallbackOnEmpty: true,
+        seedFallbackRows: true,
+      }),
+      subscribeToCollection<Category>('categories', setCategories, mockCategories, {
+        fallbackOnEmpty: true,
+        seedFallbackRows: true,
+      }),
       subscribeToCollection<UserProfile>('users', setUsers, mockUsers),
       subscribeToCollection<Payment>('payments', setPayments, mockPayments),
       subscribeToCollection<Coupon>('coupons', setCoupons, mockCoupons),
